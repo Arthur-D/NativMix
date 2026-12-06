@@ -2707,13 +2707,14 @@ class MainWindow(QMainWindow):
         else:
             for channel in self._channels:
                 channel.refresh()
-                channel.set_volume(self._mixer.get_channel_volume(channel.channel_index))
-                channel.set_mute_state(self._mixer.is_channel_muted(channel.channel_index))
-                channel.set_gain_control_supported(self._mixer.gain_control_supported)
-                channel.set_v_sink_supported(
-                    self._mixer.v_sink_supported,
-                    self._mixer.v_sink_capability_reason,
-                )
+        for channel in self._channels:
+            channel.set_volume(self._mixer.get_channel_volume(channel.channel_index))
+            channel.set_mute_state(self._mixer.is_channel_muted(channel.channel_index))
+            channel.set_gain_control_supported(self._mixer.gain_control_supported)
+            channel.set_v_sink_supported(
+                self._mixer.v_sink_supported,
+                self._mixer.v_sink_capability_reason,
+            )
         self._populate_profile_combo()
         editable = not self._mixer.is_remote or self._mixer.editing_allowed
         for control in (self._profile_combo, self._profile_add_btn, self._profile_delete_btn):

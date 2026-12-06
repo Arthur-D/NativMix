@@ -245,6 +245,7 @@ def _snapshot_message(snapshot: Snapshot) -> SnapshotMessage:
 def _connected_model(
     *,
     clock: Callable[[], float] | None = None,
+    muted: bool = False,
 ) -> tuple[RemoteMixerFacade, list[Any]]:
     sent: list[Any] = []
     kwargs = {"clock": clock} if clock is not None else {}
@@ -253,7 +254,7 @@ def _connected_model(
         RemoteSyncSession(1, "send", PEER, PEER, "Studio PC", SESSION, True)
     )
     assert isinstance(sent.pop(), SnapshotRequest)
-    model.handle_envelope(_envelope(_snapshot_message(_snapshot())))
+    model.handle_envelope(_envelope(_snapshot_message(_snapshot(muted=muted))))
     assert model.active
     return model, sent
 
@@ -1128,6 +1129,30 @@ def test_remote_volume_delta_updates_fader_without_full_mixer_refresh(
 
     assert channel._slider.value() == 80
     assert refreshes == []
+
+
+def test_remote_initial_muted_state_is_rendered_after_channel_rebuild(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    qtbot,
+) -> None:
+    profiles_dir = tmp_path / "profiles"
+    config = ConfigManager(config_path=tmp_path / "config.json", profiles_dir=profiles_dir)
+    profiles = ProfileManager(profiles_dir=profiles_dir)
+    profiles.set_active_silently(config.active_profile_id)
+    config.apply_profile(profiles.load(config.active_profile_id))
+    monkeypatch.setattr(settings_panel, "update_checks_supported", lambda: True)
+    window = MainWindow(config=config, backend=_Backend(), profile_manager=profiles)
+    qtbot.addWidget(window)
+    model, _sent = _connected_model(muted=True)
+
+    window.set_mixer_facade(model)
+
+    channel = window._channels[0]
+    assert channel._muted
+    assert channel._mute_btn.accessibleName() == "Unmute channel 1"
+    assert not channel._slider.isEnabled()
+    assert not channel._knob.isEnabled()
 
 
 @pytest.fixture
