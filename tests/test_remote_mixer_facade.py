@@ -314,6 +314,24 @@ def test_remote_color_waits_for_receiver_publication_and_updates_existing_strip(
     assert channel._ch_label.palette().color(main_window.QPalette.ColorRole.WindowText).name() == "#000000"
 
 
+def test_remote_rename_updates_existing_strip_after_receiver_publication(qtbot) -> None:
+    model, sent = _connected_model()
+    channel = ChannelWidget(0, model, model)
+    qtbot.addWidget(channel)
+    model.state_changed.connect(channel.refresh)
+
+    channel._on_rename("Voice")
+
+    command = _last_command(sent)
+    assert command.command_type == "set_channel_label"
+    assert command.payload == {"profile_id": PROFILE, "channel_id": CHANNEL, "label": "Voice"}
+    assert channel._ch_label.fullText() == "Music"
+
+    model.handle_envelope(_envelope(_snapshot_message(_snapshot(revision=1, label="Voice"))))
+
+    assert channel._ch_label.fullText() == "Voice"
+
+
 def test_color_controls_are_disabled_for_older_receivers(qtbot, monkeypatch):
     model, _sent = _connected_model()
     channel = ChannelWidget(0, model, model)
