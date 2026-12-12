@@ -1871,6 +1871,10 @@ class ChannelWidget(QFrame):
         self._refresh_mute_tooltip()
 
     def refresh(self) -> None:
+        default_label = f"MIDI {self._ch + 1}" if self.is_midi_channel else f"CH {self._ch + 1}"
+        label = self._config.get_channel_label(self._ch) or default_label
+        if self._ch_label.fullText() != label:
+            self._ch_label.setText(label)
         if self._display_background_color() != self._applied_background_color:
             self.update_dynamic_styles()
         self._refresh_app_list()
