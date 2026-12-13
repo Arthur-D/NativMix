@@ -739,6 +739,49 @@ def test_sender_initial_tcp_grace_reports_firewall_only_before_first_connection(
         sender.close()
 
 
+def test_repeated_session_mismatch_is_logged_once_until_recovery(caplog) -> None:
+    event = StatusEvent(
+        timestamp=0,
+        status=ConnectionStatus.CLOSED,
+        reason=SyncCloseReason.SESSION_MISMATCH,
+        detail="hello session token does not match advertisement",
+    )
+
+    class FakeSyncTransport:
+        available = False
+        events: list[StatusEvent] = []
+        transport_session_id = None
+
+        def poll(self, _timeout):
+            pass
+
+        def is_sync_available(self):
+            return self.available
+
+        def drain_status_events(self):
+            events, self.events = self.events, []
+            return events
+
+        def drain_messages(self):
+            return []
+
+    sender = RemoteMidiTransport("send", str(uuid.uuid4()), "Send")
+    sync = FakeSyncTransport()
+    sender._sync_transport = sync  # type: ignore[assignment]  # noqa: SLF001
+    with caplog.at_level(logging.WARNING, logger=remote_midi.__name__):
+        for _ in range(3):
+            sync.events = [event]
+            sender._poll_sync_transport()  # noqa: SLF001
+        assert sender.snapshot.sync_error == f"Remote sync unavailable: {event.detail}"
+        assert len(caplog.records) == 1
+        sync.available = True
+        sender._poll_sync_transport()  # noqa: SLF001
+        sync.available = False
+        sync.events = [event]
+        sender._poll_sync_transport()  # noqa: SLF001
+        assert len(caplog.records) == 2
+
+
 def test_sender_advertises_ephemeral_sync_port_when_preferred_port_is_busy() -> None:
     blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     blocker.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)

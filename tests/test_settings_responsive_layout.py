@@ -56,7 +56,7 @@ def test_mixer_preference_restores_after_restart_and_remote_reconnect(sidebar, q
     panel.select_mixer_target("remote")
     panel.select_mixer_target(target)
     panel.set_remote_mixer_available(False)
-    assert panel.mixer_target == "local"
+    assert panel.mixer_target == target
     assert preferences.value("mixer/target") == target
     preferences.sync()
     panel.close()
@@ -66,12 +66,12 @@ def test_mixer_preference_restores_after_restart_and_remote_reconnect(sidebar, q
     )
     qtbot.addWidget(restored)
     changes = QSignalSpy(restored.mixer_target_changed)
-    assert restored.mixer_target == "local"
+    assert restored.mixer_target == target
     restored.set_remote_mixer_available(True)
     assert restored.mixer_target == target
-    assert list(changes) == ([["remote"]] if target == "remote" else [])
+    assert list(changes) == []
     restored.set_remote_mixer_available(False)
-    assert restored.mixer_target == "local"
+    assert restored.mixer_target == target
     restored.set_remote_mixer_available(True)
     assert restored.mixer_target == target
 

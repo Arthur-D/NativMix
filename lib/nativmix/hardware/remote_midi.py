@@ -1132,10 +1132,12 @@ class RemoteMidiTransport:
                 SyncCloseReason.PROTOCOL_INCOMPATIBLE,
                 SyncCloseReason.HANDSHAKE_REJECTED,
             }:
-                error = f"Remote sync unavailable: {event.detail}"
+                new_error = f"Remote sync unavailable: {event.detail}"
+                if new_error != error or event.reason != close_reason:
+                    logger.warning("%s; AppleMIDI remains active", new_error)
+                error = new_error
                 terminal = True
                 close_reason = event.reason
-                logger.warning("%s; AppleMIDI remains active", error)
             elif event.reason in {
                 SyncCloseReason.SOCKET_ERROR,
                 SyncCloseReason.HANDSHAKE_TIMEOUT,

@@ -2688,7 +2688,7 @@ class MainWindow(QMainWindow):
 
     @pyqtSlot(str, bool)
     def _on_mixer_pending_changed(self, control_key: str, pending: bool) -> None:
-        editable = not self._mixer.is_remote or self._mixer.editing_allowed
+        editable = not self._mixer.is_remote or (self._mixer.editing_allowed and not self._remote_view_unavailable())
         if control_key == "profiles":
             for control in (self._profile_combo, self._profile_add_btn, self._profile_delete_btn):
                 control.setEnabled(editable and not pending)
@@ -2720,7 +2720,7 @@ class MainWindow(QMainWindow):
                 self._mixer.v_sink_capability_reason,
             )
         self._populate_profile_combo()
-        editable = not self._mixer.is_remote or self._mixer.editing_allowed
+        editable = not self._mixer.is_remote or (self._mixer.editing_allowed and not self._remote_view_unavailable())
         for control in (self._profile_combo, self._profile_add_btn, self._profile_delete_btn):
             control.setEnabled(editable and not self._mixer.is_pending("profiles"))
         self._add_midi_btn.setEnabled(editable and not self._mixer.is_pending("channels"))
@@ -2738,6 +2738,13 @@ class MainWindow(QMainWindow):
         self.refresh_crossfader_ui()
 
     def _update_remote_banner(self, *_args: object) -> None:
+        if hasattr(self, "_profile_scope_label"):
+            scope = "Remote profile" if self._mixer.is_remote else "Local profile"
+            if self._mixer.is_remote and self._mixer.receiver_name:
+                scope = f"{scope} · {self._mixer.receiver_name}"
+            self._profile_scope_label.setText(scope)
+            self._profile_combo.setAccessibleName(scope)
+            self._profile_add_btn.setAccessibleName(f"{scope} actions")
         if not self._mixer.is_remote:
             self._remote_banner.setVisible(False)
             return
@@ -2750,6 +2757,10 @@ class MainWindow(QMainWindow):
             f"{self._mixer.active_profile_name or 'No profile'} · {status}\n{self._mixer.sync_detail}"
         )
         self._remote_banner.setVisible(True)
+        if hasattr(self, "_empty_state"):
+            self._update_empty_state()
+            self._on_mixer_pending_changed("profiles", self._mixer.is_pending("profiles"))
+            self._on_mixer_pending_changed("channels", self._mixer.is_pending("channels"))
 
     def _setup_ui(self) -> None:
         # ── Central widget ─────────────────────────────────────────────
@@ -2763,7 +2774,7 @@ class MainWindow(QMainWindow):
         self._root_layout.setSpacing(ROOT_SPACING)
         root = self._root_layout
 
-        self._remote_banner = QLabel()
+        self._remote_banner = _ElidedLabel()
         self._remote_banner.setObjectName("remote_mixer_banner")
         self._remote_banner.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         banner_font = self._remote_banner.font()
@@ -2772,6 +2783,7 @@ class MainWindow(QMainWindow):
         self._remote_banner.setFont(banner_font)
         self._remote_banner.setMargin(1)
         self._remote_banner.setWordWrap(False)
+        self._remote_banner.setMaximumWidth(240)
         self._remote_banner.setVisible(False)
 
         # ── Collapsible Settings Area & Pin ────────────────────────────
@@ -2792,6 +2804,7 @@ class MainWindow(QMainWindow):
         top_bar.add_layout(settings_row, self._toggle_settings_btn.sizeHint().width())
 
         # ── Profile selector ────────────────────────────────────────────
+        profile_row = None
         if self._profile_manager is not None:
             self._profile_combo = QComboBox()
             self._profile_combo.setEditable(True)
@@ -2830,9 +2843,17 @@ class MainWindow(QMainWindow):
             profile_row = QHBoxLayout()
             profile_row.setContentsMargins(0, 0, 0, 0)
             profile_row.setSpacing(4)
-            profile_row.addWidget(self._profile_add_btn)
+            self._profile_scope_label = _ElidedLabel("Local profile")
+            self._profile_scope_label.setTextFormat(Qt.TextFormat.PlainText)
+            self._profile_scope_label.setMinimumWidth(
+                self._profile_scope_label.fontMetrics().horizontalAdvance("Remote profile")
+            )
+            self._profile_scope_label.setMaximumWidth(240)
+            self._profile_scope_label.setBuddy(self._profile_combo)
+            profile_row.addWidget(self._profile_scope_label)
             profile_row.addWidget(self._profile_combo)
-            top_bar.add_layout(profile_row, 250)
+            profile_row.addWidget(self._profile_add_btn)
+            self._profile_combo.setAccessibleName("Local profile")
 
             # Debounce rename: only save after 500 ms of no typing
             self._profile_rename_timer = QTimer(self)
@@ -2873,10 +2894,16 @@ class MainWindow(QMainWindow):
         self._target_switch.setLayout(target_row)
         self._target_switch.setAccessibleName("Mixer target")
         self._target_switch.setVisible(False)
+        target_profile_row = QHBoxLayout()
+        target_profile_row.setContentsMargins(0, 0, 0, 0)
+        target_profile_row.setSpacing(8)
+        target_profile_row.addWidget(self._target_switch)
+        if profile_row is not None:
+            target_profile_row.addLayout(profile_row)
+        self._target_profile_controls = top_bar.add_layout(target_profile_row, 350)
         mixer_controls = QHBoxLayout()
         mixer_controls.setContentsMargins(0, 0, 0, 0)
         mixer_controls.setSpacing(6)
-        mixer_controls.addWidget(self._target_switch)
         self._channel_actions = QWidget()
         self._channel_actions_layout = QHBoxLayout(self._channel_actions)
         self._channel_actions_layout.setContentsMargins(0, 0, 0, 0)
@@ -2917,10 +2944,15 @@ class MainWindow(QMainWindow):
         self.settings_panel.update_checks_changed.connect(self._on_update_checks_changed)
         self.settings_panel.mixer_target_changed.connect(self._sync_target_switch)
         self.settings_panel.remote_mixer_availability_changed.connect(self._on_remote_mixer_availability_changed)
+        self.settings_panel.remote_mixer_enabled_changed.connect(self._on_remote_mixer_enabled_changed)
+        self.settings_panel.remote_mixer_status_changed.connect(self._on_remote_mixer_status_changed)
+        self._sync_target_switch(self.settings_panel.mixer_target)
+        self._on_remote_mixer_enabled_changed(self._config.remote_midi_send_enabled)
         self._update_checker.release_available.connect(self._on_update_available)
 
         # ── Scrollable channel area ────────────────────────────────────
         self._empty_state = QLabel("No channels in this profile.\nAdd a channel or open Settings for USB setup.")
+        self._empty_state.setTextFormat(Qt.TextFormat.PlainText)
         self._empty_state.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._empty_state.setWordWrap(True)
         self._empty_state.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -4080,7 +4112,11 @@ class MainWindow(QMainWindow):
                 widget.set_compact_mode(compact)
             has_midi = any(widget.is_midi_channel for widget in self._channels)
             self._add_midi_btn.setVisible(self._mixer.supports_midi and not compact)
-            self._add_midi_btn.setEnabled(True)
+            self._add_midi_btn.setEnabled(
+                self._mixer.editing_allowed
+                and not self._remote_view_unavailable()
+                and not self._mixer.is_pending("channels")
+            )
             self._add_midi_btn.setToolTip("Add a MIDI-controlled channel.")
             self._edit_midi_btn.setVisible(has_midi and not compact)
             self._sync_mixer_controls_visibility()
@@ -4158,10 +4194,32 @@ class MainWindow(QMainWindow):
         if self.layout():
             self.layout().activate()
 
+    def _remote_view_unavailable(self) -> bool:
+        return self._mixer.is_remote and (
+            not self._mixer.active
+            or self._mixer.sync_status not in {"Connected", "Read-only"}
+        )
+
     def _update_empty_state(self) -> None:
+        remote_unavailable = self._remote_view_unavailable()
+        if remote_unavailable:
+            status, detail = self.settings_panel.remote_mixer_status
+            if not self._config.remote_midi_send_enabled:
+                status = "Disabled"
+                detail = "Enable Remote Send in Settings, or select Local to view this computer's mixer."
+            elif status == "Connected":
+                status, detail = self._mixer.sync_status, self._mixer.sync_detail
+            elif "session token does not match" in detail.casefold():
+                detail = (
+                    "The computers have different remote session information. "
+                    "Refresh discovery and reconnect the receiver; restart both NativMix peers if needed."
+                )
+            self._empty_state.setText(f"Remote mixer: {status}\n{detail}")
+        else:
+            self._empty_state.setText("No channels in this profile.\nAdd a channel or open Settings for USB setup.")
         has_channels = any(not channel.isHidden() for channel in self._channels)
-        self._empty_state.setVisible(not has_channels)
-        self._channel_scroll.setVisible(has_channels)
+        self._empty_state.setVisible(remote_unavailable or not has_channels)
+        self._channel_scroll.setVisible(has_channels and not remote_unavailable)
 
     def sync_ui_to_hardware(self) -> None:
         """
@@ -4907,6 +4965,7 @@ class MainWindow(QMainWindow):
     @_slot_guard
     def _on_target_button_clicked(self, button: QAbstractButton) -> None:
         self.settings_panel.select_mixer_target(str(button.property("mixerTarget")))
+        self._sync_target_switch(self.settings_panel.mixer_target)
 
     @_slot_guard
     def _sync_target_switch(self, target: str) -> None:
@@ -4914,19 +4973,35 @@ class MainWindow(QMainWindow):
         if not target_button.isChecked():
             with QSignalBlocker(self._target_group):
                 target_button.setChecked(True)
+        self._on_remote_mixer_enabled_changed(self._config.remote_midi_send_enabled)
 
     @_slot_guard
     def _on_remote_mixer_availability_changed(self, available: bool) -> None:
-        self._target_switch.setVisible(available)
-        self._sync_mixer_controls_visibility()
-        if not available:
-            self._sync_target_switch("local")
+        if self._mixer.is_remote:
+            self._update_empty_state()
+
+    @_slot_guard
+    def _on_remote_mixer_enabled_changed(self, enabled: bool) -> None:
+        self._target_switch.setVisible(enabled or self.settings_panel.mixer_target == "remote")
+        self._target_profile_controls.setVisible(
+            not self._target_switch.isHidden() or self._profile_manager is not None
+        )
+        if hasattr(self, "_add_midi_btn"):
+            self._sync_mixer_controls_visibility()
+        if hasattr(self, "_empty_state") and self._mixer.is_remote:
+            self._update_empty_state()
+
+    @_slot_guard
+    def _on_remote_mixer_status_changed(self, status: str, detail: str) -> None:
+        self._target_remote_btn.setToolTip(f"Remote mixer: {status}\n{detail}")
+        if self._mixer.is_remote:
+            self._update_empty_state()
 
     def _sync_mixer_controls_visibility(self) -> None:
         self._mixer_controls.setVisible(any(
             not control.isHidden()
             for control in (
-                self._target_switch, self._add_midi_btn, self._edit_midi_btn,
+                self._add_midi_btn, self._edit_midi_btn,
                 self._bulk_delete_btn, self._bulk_learn_btn,
             )
         ))

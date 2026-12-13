@@ -83,7 +83,7 @@ def _wait_until(condition: Callable[[], bool], *transports: object, timeout: flo
 
 def test_reconnect_backoff_stays_within_bounds() -> None:
     backoff = t.ReconnectBackoff(minimum=0.5, maximum=30.0, rng=random.Random(1234))
-    for _ in range(20):
+    for _ in range(1100):
         delay = backoff.next_delay()
         assert 0.5 <= delay <= 30.0
 
@@ -118,6 +118,28 @@ def test_reconnect_backoff_deterministic_with_seeded_rng() -> None:
     seq_a = [backoff_a.next_delay() for _ in range(5)]
     seq_b = [backoff_b.next_delay() for _ in range(5)]
     assert seq_a == seq_b
+
+
+def test_client_backoff_resets_only_after_successful_handshake() -> None:
+    class FakeSocket:
+        def getsockopt(self, *_args):
+            return 0
+
+        def send(self, data):
+            return len(data)
+
+        def close(self):
+            pass
+
+    backoff = t.ReconnectBackoff(rng=random.Random(1))
+    client = t.TcpClientTransport(server_address=("127.0.0.1", 1), session_token="tok", backoff=backoff)
+    backoff.next_delay()
+    client._sock = FakeSocket()  # type: ignore[assignment]
+    client._complete_connect()
+    assert backoff._cap > backoff._minimum
+    client._handle_message(p.HelloAck(1, 1, "sender", _uuid(), _uuid(), True, None))
+    assert client.is_sync_available()
+    assert backoff._cap == backoff._minimum
 
 
 # --------------------------------------------------------------------------

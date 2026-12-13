@@ -162,7 +162,8 @@ def test_remote_switches_and_target_are_independent(
     panel.select_mixer_target("remote")
     assert targets == ["remote"]
     panel.set_remote_mixer_available(False)
-    assert targets == ["remote", "local"]
+    assert targets == ["remote"]
+    assert panel.mixer_target == "remote"
     assert config.remote_midi_role == "send_receive"
     panel._remote_midi_send_cb.setChecked(False)
     assert config.remote_midi_receive_enabled

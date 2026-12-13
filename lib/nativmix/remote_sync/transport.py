@@ -226,15 +226,15 @@ class ReconnectBackoff:
         self._minimum = minimum
         self._maximum = maximum
         self._rng = rng if rng is not None else random.Random()
-        self._attempt = 0
+        self._cap = minimum
 
     def reset(self) -> None:
-        self._attempt = 0
+        self._cap = self._minimum
 
     def next_delay(self) -> float:
         """Return the next jittered delay, bounded to [minimum, maximum]."""
-        self._attempt += 1
-        cap = min(self._maximum, self._minimum * (2 ** (self._attempt - 1)))
+        cap = self._cap
+        self._cap = min(self._maximum, cap * 2)
         if cap <= self._minimum:
             return self._minimum
         return self._rng.uniform(self._minimum, cap)
@@ -841,7 +841,6 @@ class TcpClientTransport(_BaseTransport):
         self._last_sent_at = now
         self._status = ConnectionStatus.HANDSHAKING
         self._handshake_deadline = now + HANDSHAKE_TIMEOUT_SECONDS
-        self._backoff.reset()
         self._report(ConnectionStatus.HANDSHAKING, CloseReason.NONE, "connected, sending hello")
         self.send_message(
             Hello(
@@ -888,6 +887,7 @@ class TcpClientTransport(_BaseTransport):
             self._transport_session_id = message.transport_session_id
             self._status = ConnectionStatus.CONNECTED
             self._handshake_deadline = None
+            self._backoff.reset()
             self._report(ConnectionStatus.CONNECTED, CloseReason.NONE, "handshake complete")
             return
         super()._handle_message(message)
