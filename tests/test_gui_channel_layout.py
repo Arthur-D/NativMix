@@ -1965,6 +1965,7 @@ def test_empty_profile_has_actionable_message(layout_window):
 def test_channel_actions_follow_mixer_target_in_toolbar(layout_window, qtbot):
     window = layout_window
     window._toggle_settings_btn.setChecked(True)
+    window.settings_panel._remote_midi_send_cb.setChecked(True)
     window.settings_panel.set_remote_mixer_available(True)
     qtbot.wait(1)
     side = window._side_panel
@@ -2067,6 +2068,7 @@ def test_toolbar_channel_actions_fit_at_narrow_and_large_fonts(layout_window, qt
     font = window.font()
     font.setPointSize(font.pointSize() + font_increase)
     window.setFont(font)
+    window.settings_panel._remote_midi_send_cb.setChecked(True)
     window.settings_panel.set_remote_mixer_available(True)
     window.resize(width, 900)
     qtbot.wait(10)
@@ -2084,7 +2086,7 @@ def test_toolbar_channel_actions_fit_at_narrow_and_large_fonts(layout_window, qt
         previous_right = rect.right()
 
 
-def test_top_bar_is_left_aligned_with_profile_menu_first(
+def test_top_bar_groups_mixer_selector_with_profile_controls(
     tmp_config_path, tmp_profiles_dir, tmp_path, monkeypatch, qtbot
 ):
     config = _make_midi_config(tmp_config_path, tmp_profiles_dir, 3)
@@ -2099,6 +2101,7 @@ def test_top_bar_is_left_aligned_with_profile_menu_first(
     qtbot.addWidget(window)
     window.resize(1800, 700)
     window.show()
+    window.settings_panel._remote_midi_send_cb.setChecked(True)
     qtbot.wait(10)
 
     profile_btn = window._profile_add_btn
@@ -2108,13 +2111,47 @@ def test_top_bar_is_left_aligned_with_profile_menu_first(
         if label.text() == "Profile" and label.isVisible()
     ]
     controls = [
-        window._toggle_settings_btn, profile_btn, window._profile_combo,
+        window._toggle_settings_btn, window._target_local_btn, window._target_remote_btn,
+        window._profile_scope_label, window._profile_combo, profile_btn,
         window._add_midi_btn, window._edit_midi_btn,
     ]
+    assert window._profile_scope_label.fullText() == "Local profile"
     lefts = [control.mapTo(window, QPoint(0, 0)).x() for control in controls]
     assert lefts == sorted(lefts)
     last = window._edit_midi_btn
     assert last.mapTo(window, last.rect().topRight()).x() < window.width() // 2
+
+
+@pytest.mark.parametrize("width", [600, 900])
+@pytest.mark.parametrize("font_increase", [0, 6])
+def test_profile_scope_group_fits_narrow_windows(
+    tmp_config_path, tmp_profiles_dir, tmp_path, monkeypatch, qtbot, width, font_increase,
+):
+    config = _make_midi_config(tmp_config_path, tmp_profiles_dir, 3)
+    config.remote_midi_send_enabled = True
+    profiles = ProfileManager(profiles_dir=tmp_profiles_dir)
+    profiles.set_active_silently("profile-1")
+    monkeypatch.setattr(
+        main_window, "QSettings",
+        lambda *_args: QSettings(str(tmp_path / "scope-gui.ini"), QSettings.Format.IniFormat),
+    )
+    window = MainWindow(config=config, backend=_LayoutBackend(), profile_manager=profiles)
+    qtbot.addWidget(window)
+    font = window.font()
+    font.setPointSize(font.pointSize() + font_increase)
+    window.setFont(font)
+    window.resize(width, 700)
+    window.show()
+    qtbot.wait(10)
+
+    controls = [
+        window._target_local_btn, window._target_remote_btn, window._profile_scope_label,
+        window._profile_combo, window._profile_add_btn,
+    ]
+    rects = [QRect(control.mapTo(window, QPoint()), control.size()) for control in controls]
+    assert all(window.rect().contains(rect) for rect in rects)
+    assert all(abs(rect.center().y() - rects[0].center().y()) <= 1 for rect in rects)
+    assert all(left.right() < right.left() for left, right in zip(rects, rects[1:], strict=False))
 
 
 def test_fader_fill_follows_label_color_and_cap_is_rectangular(layout_window):
@@ -2400,6 +2437,8 @@ def test_toolbar_mixer_target_switch_follows_remote_availability(layout_window, 
     window = layout_window
     panel = window.settings_panel
     assert window._target_switch.isHidden()
+    panel._remote_midi_send_cb.setChecked(True)
+    assert not window._target_switch.isHidden()
     panel.set_remote_mixer_available(True)
     assert not window._target_switch.isHidden()
     window._target_remote_btn.click()
@@ -2410,23 +2449,49 @@ def test_toolbar_mixer_target_switch_follows_remote_availability(layout_window, 
     assert window.settings.value("mixer/target") == "local"
     window._target_remote_btn.click()
     panel.set_remote_mixer_available(False)
-    assert window._target_switch.isHidden()
-    assert window._target_local_btn.isChecked()
-    assert panel.mixer_target == "local"
+    assert not window._target_switch.isHidden()
+    assert window._target_remote_btn.isChecked()
+    assert panel.mixer_target == "remote"
     assert window.settings.value("mixer/target") == "remote"
     panel.set_remote_mixer_available(True)
     assert window._target_remote_btn.isChecked()
     assert panel.mixer_target == "remote"
+    panel._remote_midi_send_cb.setChecked(False)
+    assert not window._target_switch.isHidden()
+    window._target_local_btn.click()
+    assert window._target_switch.isHidden()
+
+
+def test_unavailable_remote_selection_does_not_change_automatically(layout_window):
+    window = layout_window
+    panel = window.settings_panel
+    panel._remote_midi_send_cb.setChecked(True)
+    window._target_remote_btn.click()
+    assert panel.mixer_target == "remote"
+    assert window._target_remote_btn.isChecked()
+    assert window.settings.value("mixer/target") == "remote"
+    panel.set_remote_mixer_available(True)
+    assert panel.mixer_target == "remote"
+    panel.set_remote_mixer_available(False)
+    assert panel.mixer_target == "remote"
+    window._target_local_btn.click()
+    panel.set_remote_mixer_available(True)
+    assert panel.mixer_target == "local"
 
 
 def test_empty_mixer_toolbar_group_hides_in_compact_mode(layout_window):
     window = layout_window
     window._compact_btn.setChecked(True)
     assert window._mixer_controls.isHidden()
+    window.settings_panel._remote_midi_send_cb.setChecked(True)
     window.settings_panel.set_remote_mixer_available(True)
-    assert window._mixer_controls.isVisible()
+    assert window._target_switch.isVisible()
+    assert window._mixer_controls.isHidden()
     assert window._add_midi_btn.isHidden()
     window.settings_panel.set_remote_mixer_available(False)
+    assert window._target_switch.isVisible()
+    assert window._mixer_controls.isHidden()
+    window.settings_panel._remote_midi_send_cb.setChecked(False)
     assert window._mixer_controls.isHidden()
     window._compact_btn.setChecked(False)
     assert window._mixer_controls.isVisible()

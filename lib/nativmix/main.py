@@ -1039,11 +1039,12 @@ def main() -> None:
         if getattr(backend, "_running", False) and hasattr(backend, "reconcile_v_sinks"):
             backend.reconcile_v_sinks()
         if not config.remote_midi_send_enabled:
-            remote_mixer.dispose("Remote mixer control is off; local mixer state restored.")
+            remote_mixer.dispose("Remote mixer control is off. Enable Remote Send in Settings.")
 
     config.settings_changed.connect(_on_settings_changed)
     if hasattr(backend, "set_routing_owner"):
         config.routing_owner_changed.connect(backend.set_routing_owner)
+    _on_mixer_target_changed(window.settings_panel.mixer_target)
     _on_settings_changed()  # initialize MIDI CCs and Arduino from startup profile
 
     def _on_channel_volume_midi_feedback(channel_index: int, volume: float) -> None:

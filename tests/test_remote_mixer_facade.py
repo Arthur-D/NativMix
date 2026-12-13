@@ -1051,6 +1051,95 @@ def test_channel_widget_programmatic_state_never_enters_user_command_path(
     assert backend.muted == {0: True}
 
 
+def test_remote_view_keeps_selection_and_shows_inline_connection_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, qtbot,
+) -> None:
+    profiles_dir = tmp_path / "profiles"
+    config = ConfigManager(config_path=tmp_path / "config.json", profiles_dir=profiles_dir)
+    config.remote_midi_send_enabled = True
+    profiles = ProfileManager(profiles_dir=profiles_dir)
+    profiles.set_active_silently(config.active_profile_id)
+    config.apply_profile(profiles.load(config.active_profile_id))
+    backend = _Backend()
+    monkeypatch.setattr(settings_panel, "update_checks_supported", lambda: True)
+    monkeypatch.setattr(
+        main_window, "QSettings",
+        lambda *_args: QSettings(str(tmp_path / "gui.ini"), QSettings.Format.IniFormat),
+    )
+    window = MainWindow(config=config, backend=backend, profile_manager=profiles)
+    qtbot.addWidget(window)
+    qtbot.addWidget(window._volume_warning_overlay)
+    window.show()
+    model = RemoteMixerFacade(lambda *_args: None)
+    window.settings_panel.mixer_target_changed.connect(
+        lambda target: window.set_mixer_facade(model if target == "remote" else window._local_mixer)
+    )
+    model.active_changed.connect(window.settings_panel.set_remote_mixer_available)
+    model.status_changed.connect(
+        lambda status, detail: window.settings_panel.apply_remote_sync_status(1, status, detail)
+    )
+    notices = []
+    monkeypatch.setattr(window, "_show_volume_warning", lambda *args: notices.append(args))
+
+    window.settings_panel.apply_remote_sync_status(
+        1, "Unavailable", "hello session token does not match advertisement"
+    )
+    window._target_remote_btn.click()
+    assert window.mixer_facade is model
+    assert window._target_remote_btn.isChecked()
+    assert window._profile_scope_label.fullText() == "Remote profile"
+    assert window._profile_combo.accessibleName() == "Remote profile"
+    assert not window._profile_combo.isEnabled()
+    assert window._empty_state.isVisible()
+    assert window._channel_scroll.isHidden()
+    assert "session information" in window._empty_state.text()
+    assert "reconnect" in window._empty_state.text()
+    assert notices == []
+
+    model.begin_session(RemoteSyncSession(1, "send", PEER, PEER, "Studio PC", SESSION, True))
+    model.handle_envelope(_envelope(_snapshot_message(_snapshot())))
+    assert window.mixer_facade is model
+    assert window._channel_scroll.isVisible()
+    assert window._empty_state.isHidden()
+    assert window._profile_scope_label.fullText() == "Remote profile · Studio PC"
+    assert window._profile_combo.accessibleName() == "Remote profile · Studio PC"
+    assert window._profile_combo.isEnabled()
+    model.receiver_name = "A very long receiver name " * 20
+    window._update_remote_banner()
+    assert window._profile_scope_label.fullText() == f"Remote profile · {model.receiver_name}"
+    assert window._profile_scope_label.toolTip() == window._profile_scope_label.fullText()
+    assert window._profile_scope_label.width() <= 240
+    model._resynchronize("Conflict/resynchronizing", "Receiver snapshot hash mismatch.")
+    assert window._empty_state.isVisible()
+    assert "hash mismatch" in window._empty_state.text()
+    assert window._channel_scroll.isHidden()
+    assert not window._profile_combo.isEnabled()
+    model.handle_envelope(_envelope(_snapshot_message(_snapshot(revision=1))))
+    assert window._channel_scroll.isVisible()
+    assert window._profile_combo.isEnabled()
+    model.dispose("Connection lost.")
+    assert window.mixer_facade is model
+    assert window._target_remote_btn.isChecked()
+    assert window._empty_state.isVisible()
+    assert "Connection lost" in window._empty_state.text()
+    assert notices == []
+    window.settings_panel._remote_midi_send_cb.setChecked(False)
+    assert window._target_remote_btn.isChecked()
+    assert not window._target_switch.isHidden()
+    assert "Enable Remote Send" in window._empty_state.text()
+    window.settings_panel._remote_midi_send_cb.setChecked(True)
+    window._target_local_btn.click()
+    assert window.mixer_facade is window._local_mixer
+    assert window._channel_scroll.isVisible()
+    assert window._profile_scope_label.fullText() == "Local profile"
+    assert window._profile_combo.accessibleName() == "Local profile"
+    assert backend.volumes == []
+    model.begin_session(RemoteSyncSession(2, "send", PEER, PEER, "Studio PC", SESSION, True))
+    model.handle_envelope(_envelope(_snapshot_message(_snapshot()), generation=2))
+    assert window.mixer_facade is window._local_mixer
+    assert window._target_local_btn.isChecked()
+
+
 def test_main_window_remote_banner_commands_and_exact_local_restoration(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1087,7 +1176,7 @@ def test_main_window_remote_banner_commands_and_exact_local_restoration(
     qtbot.wait(10)
     flow = window._mixer_controls.parentWidget()
     banner_origin = window._remote_banner.mapTo(flow, QPoint(0, 0))
-    target_origin = window._target_switch.mapTo(flow, QPoint(0, 0))
+    target_origin = window._target_profile_controls.mapTo(flow, QPoint(0, 0))
     assert banner_origin.y() == target_origin.y()
     assert banner_origin.x() + window._remote_banner.width() == pytest.approx(flow.width(), abs=2)
     assert window._channels[0]._ch_label.text() == "Music"

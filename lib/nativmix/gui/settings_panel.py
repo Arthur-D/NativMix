@@ -564,6 +564,8 @@ class SettingsPanel(QGroupBox):
     midi_cc_conflicts_changed = pyqtSignal(str)
     mixer_target_changed = pyqtSignal(str)
     remote_mixer_availability_changed = pyqtSignal(bool)
+    remote_mixer_enabled_changed = pyqtSignal(bool)
+    remote_mixer_status_changed = pyqtSignal(str, str)
     mixer_colors_changed = pyqtSignal(bool)
     mixer_rows_changed = pyqtSignal(int)
     mixer_strips_per_row_changed = pyqtSignal(int)
@@ -597,8 +599,10 @@ class SettingsPanel(QGroupBox):
         self._preferred_mixer_target = (
             gui_settings.value("mixer/target", "local", type=str) if gui_settings is not None else "local"
         )
-        self._mixer_target = "local"
-        self._remote_mixer_available = False
+        self._mixer_target = (
+            self._preferred_mixer_target if self._preferred_mixer_target in ("local", "remote") else "local"
+        )
+        self._remote_mixer_status = ("Syncing", "Waiting for the receiver's mixer connection.")
         self.sidebar_groups: dict[str, _RailGroup] = {}
         self._profile_manager = profile_manager
         self.profile_cc_learning = False
@@ -1851,19 +1855,19 @@ class SettingsPanel(QGroupBox):
         self._sync_side_rail()
 
     def set_remote_mixer_available(self, available: bool) -> None:
-        self._remote_mixer_available = available
-        self._set_mixer_target("remote" if available and self._preferred_mixer_target == "remote" else "local")
         self.remote_mixer_availability_changed.emit(available)
 
     @property
     def mixer_target(self) -> str:
         return self._mixer_target
 
+    @property
+    def remote_mixer_status(self) -> tuple[str, str]:
+        return self._remote_mixer_status
+
     def select_mixer_target(self, target: str) -> None:
-        """Select ``"local"`` or ``"remote"`` when that target is available."""
-        if target not in ("local", "remote") or (target == "remote" and not self._remote_mixer_available):
-            return
-        if target == self._mixer_target:
+        """Select ``"local"`` or ``"remote"`` independently of connectivity."""
+        if target not in ("local", "remote"):
             return
         self._preferred_mixer_target = target
         if self._gui_settings is not None:
@@ -1909,6 +1913,8 @@ class SettingsPanel(QGroupBox):
         if generation < self._remote_sync_state_generation:
             return
         self._remote_sync_state_generation = generation
+        self._remote_mixer_status = (status, detail)
+        self.remote_mixer_status_changed.emit(status, detail)
         if status == "Connected":
             palette_status = "stable"
         elif status in {"Reconnecting", "Syncing"}:
@@ -1945,6 +1951,7 @@ class SettingsPanel(QGroupBox):
         self._config.remote_midi_send_enabled = enabled
         if not enabled:
             self.set_remote_mixer_available(False)
+        self.remote_mixer_enabled_changed.emit(enabled)
         self._remote_settings_changed()
 
     @pyqtSlot(bool)

@@ -129,8 +129,12 @@ Channel strips use a tighter seven-character font-relative width, growing only
 when needed to fit native MIDI controls. The **App** assignment button still
 supports both applications and audio devices.
 The **Add Channel** and **Edit Channels** actions sit to the right of the
-**Local / Remote** mixer selector in the top bar. The selected mixer is restored
-on restart; a saved Remote selection takes effect when the remote mixer connects.
+**Local / Remote** mixer and profile selectors in the top bar. The profile label
+identifies whether profiles belong to this computer or the remote receiver.
+The selected mixer is restored
+on restart. The selector remains visible while Remote Send is enabled or Remote is
+selected. If Remote is unavailable, its mixer area explains the problem until
+synchronization recovers; switching to Local is always an explicit choice.
 Hiding Settings removes the sidebar completely so channels use the full mixer
 width. Selected-channel delete and learn actions appear in the top bar, right of
 **Add Channel** and **Edit Channels**. Each channel's
