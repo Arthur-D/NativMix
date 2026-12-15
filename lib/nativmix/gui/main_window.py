@@ -3332,15 +3332,26 @@ class MainWindow(QMainWindow):
         rows = min(self.settings_panel._mixer_rows.value(), max(1, len(order)))
         strips_per_row = self.settings_panel._mixer_strips_per_row.value()
         if strips_per_row > 0:
-            rows = max(rows, (len(order) + strips_per_row - 1) // strips_per_row)
+            required_rows = max(1, (len(order) + strips_per_row - 1) // strips_per_row)
+            if required_rows > self.settings_panel._mixer_rows.value():
+                with QSignalBlocker(self.settings_panel._mixer_rows):
+                    self.settings_panel._mixer_rows.setValue(required_rows)
+                self.settings.setValue("mixer/rows", self.settings_panel._mixer_rows.value())
+            rows = max(rows, required_rows)
         rows = min(rows, max(1, len(order)))
-        columns = max(1, (len(order) + rows - 1) // rows)
         self._channel_grid_rows = rows
+        if strips_per_row > 0 and rows == required_rows:
+            self._channel_row_counts = [
+                min(strips_per_row, max(0, len(order) - row * strips_per_row))
+                for row in range(rows)
+            ]
+        else:
+            self._channel_row_counts = [
+                len(order) // rows + (1 if row < len(order) % rows else 0)
+                for row in range(rows)
+            ]
+        columns = max(1, max(self._channel_row_counts))
         self._channel_grid_columns = columns
-        self._channel_row_counts = [
-            len(order) // rows + (1 if row < len(order) % rows else 0)
-            for row in range(rows)
-        ]
         position = 0
         for row, count in enumerate(self._channel_row_counts):
             for column in range(count):
