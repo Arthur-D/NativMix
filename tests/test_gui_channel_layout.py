@@ -2364,7 +2364,7 @@ def test_mixer_strips_per_row_defaults_to_unlimited_and_caps_rows(layout_window)
     assert window._channel_row_counts == [18]
 
     window.settings_panel._mixer_strips_per_row.setValue(5)
-    assert window._channel_row_counts == [5, 5, 4, 4]
+    assert window._channel_row_counts == [5, 5, 5, 3]
     assert window.settings_panel._mixer_rows.value() == 4
 
     window.settings_panel._mixer_strips_per_row.setValue(0)
@@ -2384,11 +2384,33 @@ def test_mixer_layout_controls_follow_the_latest_adjustment(layout_window):
 
     panel._mixer_strips_per_row.setValue(7)
     assert panel._mixer_rows.value() == 3
-    assert window._channel_row_counts == [6, 6, 6]
+    assert window._channel_row_counts == [7, 7, 4]
 
     panel._mixer_rows.setValue(64)
     assert panel._mixer_strips_per_row.value() == 1
     assert window._channel_row_counts == [1] * 18
+
+
+def test_adding_channel_preserves_strips_per_row_and_adds_overflow_row(layout_window):
+    window = layout_window
+    panel = window.settings_panel
+    window._config.midi_channel_count = 32
+    panel._mixer_strips_per_row.setValue(8)
+    assert panel._mixer_rows.value() == 4
+    assert window._channel_row_counts == [8, 8, 8, 8]
+
+    window._add_midi_btn.click()
+
+    assert len(window._channels) == 33
+    assert panel._mixer_strips_per_row.value() == 8
+    assert panel._mixer_rows.value() == 5
+    assert window.settings.value("mixer/strips_per_row", type=int) == 8
+    assert window.settings.value("mixer/rows", type=int) == 5
+    assert window._channel_row_counts == [8, 8, 8, 8, 1]
+    assert len(window._channel_row_separators) == 4
+
+    window._rebuild_channels()
+    assert window._channel_row_counts == [8, 8, 8, 8, 1]
 
 
 def test_mixer_rows_can_reflect_large_channel_counts(layout_window, monkeypatch):
